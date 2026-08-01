@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../types";
+import { MarkdownContent } from "./MarkdownContent";
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -23,9 +24,15 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           </div>
         )}
 
-        <p className="message-text">
-          {message.text || (message.status === "streaming" ? "…" : "")}
-        </p>
+        {isUser ? (
+          <p className="message-text">
+            {message.text || (message.status === "streaming" ? "…" : "")}
+          </p>
+        ) : message.text ? (
+          <MarkdownContent content={message.text} />
+        ) : (
+          <p className="message-text">{message.status === "streaming" ? "…" : ""}</p>
+        )}
 
         {message.status === "error" && message.errorMessage && (
           <p className="message-error">{message.errorMessage}</p>
