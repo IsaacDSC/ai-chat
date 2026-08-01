@@ -2,6 +2,7 @@ import { Router } from "express";
 import { Agent, CursorAgentError } from "@cursor/sdk";
 import { config } from "../config.js";
 import { activeRuns } from "../sdk/activeRuns.js";
+import { getMcpServers } from "../sdk/mcpServers.js";
 import { toErrorMessage } from "../utils.js";
 
 export const conversationsRouter = Router();
@@ -104,6 +105,11 @@ conversationsRouter.post("/messages", async (req, res) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
+  // Servidores MCP inline (ex.: consulta ao Postgres) nao sao persistidos
+  // pelo SDK - precisam ser passados de novo tanto na criacao quanto em
+  // cada retomada da conversa.
+  const mcpServers = getMcpServers();
+
   let agent: Awaited<ReturnType<typeof Agent.create>>;
   try {
     agent = agentId
@@ -111,11 +117,13 @@ conversationsRouter.post("/messages", async (req, res) => {
           apiKey: config.apiKey,
           model: { id: modelId },
           local: { cwd: config.agentCwd },
+          mcpServers,
         })
       : await Agent.create({
           apiKey: config.apiKey,
           model: { id: modelId },
           local: { cwd: config.agentCwd },
+          mcpServers,
         });
   } catch (err) {
     // Trap classico do SDK: um CursorAgentError aqui significa que o run

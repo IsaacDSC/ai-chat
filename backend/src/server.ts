@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import { toErrorMessage } from "./utils.js";
 
 async function main() {
   // Import dinamico: config.ts valida CURSOR_API_KEY na primeira importacao
@@ -8,6 +9,14 @@ async function main() {
   const { config } = await import("./config.js");
   const { modelsRouter } = await import("./routes/models.js");
   const { conversationsRouter } = await import("./routes/conversations.js");
+  const { ensurePostgresMcpRunning } = await import("./sdk/postgresMcpService.js");
+
+  // Best-effort: sobe (ou reaproveita) o container do postgres-mcp antes de
+  // aceitar requisicoes. Nao bloqueia o boot em caso de falha - so loga um
+  // aviso e a ferramenta de Postgres fica indisponivel para os agentes.
+  await ensurePostgresMcpRunning().catch((err) => {
+    console.warn(`[postgres-mcp] Falha inesperada ao preparar o servico: ${toErrorMessage(err)}`);
+  });
 
   const app = express();
 

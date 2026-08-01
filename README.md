@@ -58,6 +58,11 @@ sdk-cursor/
    | `DEFAULT_MODEL` | Modelo sugerido quando o frontend não especifica um. | `composer-2.5` |
    | `PORT` | Porta do servidor Express. | `3001` |
    | `FRONTEND_ORIGIN` | Origem permitida no CORS. | `http://localhost:5173` |
+   | `POSTGRES_MCP_DATABASE_URI` | String de conexão (`postgres://usuario:senha@host:porta/banco`) usada pela ferramenta de consulta ao Postgres. Vazio desabilita a ferramenta. | — |
+   | `POSTGRES_MCP_ACCESS_MODE` | `restricted` (somente leitura) ou `unrestricted` (leitura e escrita). | `restricted` |
+   | `POSTGRES_MCP_DOCKER_IMAGE` | Imagem Docker do servidor MCP do Postgres. | `crystaldba/postgres-mcp` |
+   | `POSTGRES_MCP_PORT` | Porta local onde o container do postgres-mcp expõe o transporte SSE. | `8008` |
+   | `POSTGRES_MCP_CONTAINER_NAME` | Nome do container Docker persistente do postgres-mcp. | `sdk-cursor-postgres-mcp` |
 
 3. (Opcional) configure o frontend:
 
@@ -96,6 +101,40 @@ Ou rode cada um separadamente com `npm run dev:backend` / `npm run dev:frontend`
 - `GET /api/models` expõe os modelos disponíveis para a conta
   (`Cursor.models.list()`), cacheados em memória por 5 minutos.
 
+## Consultas ao Postgres em linguagem natural
+
+Quando `POSTGRES_MCP_DATABASE_URI` está definida em `backend/.env`, toda
+conversa passa a ter acesso a uma ferramenta MCP de banco de dados
+([`postgres-mcp`](https://github.com/crystaldba/postgres-mcp)), que expõe ao
+agente operações como listar schemas/tabelas, rodar `EXPLAIN` e executar
+consultas SQL — permitindo perguntas em linguagem natural do tipo "quantos
+usuários se cadastraram na última semana?" sem que você escreva SQL.
+
+Detalhes de implementação:
+
+- Ao subir, o backend garante (`backend/src/sdk/postgresMcpService.ts`) um
+  **container Docker persistente** rodando `postgres-mcp` com transporte SSE
+  (`docker run -d ... crystaldba/postgres-mcp --transport=sse`) — é
+  necessário ter o Docker instalado e rodando na máquina do backend. O
+  container é reaproveitado entre reinicializações; se a string de conexão,
+  o modo de acesso, a imagem ou a porta mudarem em `backend/.env`, ele é
+  recriado automaticamente (comparação por fingerprint num label Docker).
+  Um container persistente evita subir/derrubar um processo Docker a cada
+  mensagem (mais rápido e sem risco de containers órfãos).
+- Cada conversa se conecta a esse container via HTTP/SSE
+  (`backend/src/sdk/mcpServers.ts`), sem precisar spawnar processos novos.
+- `POSTGRES_MCP_ACCESS_MODE=restricted` (padrão) limita o agente a
+  transações somente-leitura com timeout — use também um usuário do
+  Postgres com permissão apenas de `SELECT` para uma defesa em profundidade
+  real. `unrestricted` libera escrita/DDL e só deve ser usado em ambientes
+  de desenvolvimento descartáveis.
+- `localhost`/`127.0.0.1` na string de conexão são reescritos
+  automaticamente para `host.docker.internal`, já que o container do MCP
+  não compartilha a rede do host.
+- Se o Docker não estiver disponível, o backend loga um aviso e continua
+  subindo normalmente — a ferramenta de Postgres apenas fica indisponível
+  para os agentes.
+
 ## Build de produção
 
 ```bash
@@ -132,5 +171,6 @@ a mensagem "has been blocked by CORS policy" no console):
 ## Fora do escopo deste MVP
 
 - Runtime cloud do Cursor SDK (este projeto usa apenas o runtime local).
-- Ferramentas customizadas / servidores MCP inline.
+- Ferramentas customizadas / servidores MCP inline além do Postgres descrito
+  acima.
 - Autenticação de usuários (app single-user local).
