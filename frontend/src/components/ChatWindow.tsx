@@ -14,7 +14,7 @@ interface ChatWindowProps {
 
 export function ChatWindow({ conversationId, models, defaultModel, onAgentCreated }: ChatWindowProps) {
   const [model, setModel] = useState(defaultModel);
-  const { messages, loadingHistory, sending, send, stop } = useChat(conversationId, onAgentCreated);
+  const { messages, loadingHistory, historyError, sending, send, stop } = useChat(conversationId, onAgentCreated);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,7 +34,10 @@ export function ChatWindow({ conversationId, models, defaultModel, onAgentCreate
 
       <div className="chat-messages">
         {loadingHistory && <p className="chat-status">Carregando historico...</p>}
-        {!loadingHistory && messages.length === 0 && (
+        {!loadingHistory && historyError && (
+          <p className="chat-status message-error">Falha ao carregar historico: {historyError}</p>
+        )}
+        {!loadingHistory && !historyError && messages.length === 0 && (
           <p className="chat-status">Envie uma mensagem para comecar.</p>
         )}
         {messages.map((message) => (

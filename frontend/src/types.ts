@@ -75,8 +75,34 @@ export interface RunResult {
   durationMs?: number;
 }
 
+/** Formato retornado por `Agent.messages.list` (SDK). */
+export interface AgentConversationTurnStep {
+  thinkingMessage?: { text?: string; durationMs?: number };
+  assistantMessage?: { text?: string };
+  toolCall?: {
+    toolCallId?: string;
+    mcpToolCall?: {
+      args?: { name?: string; toolName?: string; toolCallId?: string };
+      result?: { success?: unknown; error?: unknown };
+    };
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface AgentConversationTurn {
+  userMessage?: { text?: string };
+  steps?: AgentConversationTurnStep[];
+}
+
 export interface AgentMessage {
-  role: string;
+  type?: "user" | "assistant";
+  uuid?: string;
+  agent_id?: string;
+  /** Envelope do turn (`{ agentConversationTurn: ... }`) ou formato legado. */
+  message?: { agentConversationTurn?: AgentConversationTurn } | unknown;
+  /** Formato legado / hipotético com role+content. */
+  role?: string;
   content?: unknown;
   [key: string]: unknown;
 }

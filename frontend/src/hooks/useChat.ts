@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cancelConversation, listMessages, sendMessageStream } from "../api/client";
 import { parseSSEStream } from "../api/sse";
-import type { AgentMessage, ChatMessage, RunResult, SDKMessage, TextBlock } from "../types";
+import type {
+  AgentConversationTurn,
+  AgentConversationTurnStep,
+  AgentMessage,
+  ChatMessage,
+  ChatToolCall,
+  RunResult,
+  SDKMessage,
+  TextBlock,
+} from "../types";
 
 let idCounter = 0;
 function nextId(prefix: string): string {
@@ -9,9 +18,7 @@ function nextId(prefix: string): string {
   return `${prefix}-${Date.now()}-${idCounter}`;
 }
 
-function extractAgentMessageText(message: AgentMessage): string {
-  const content = message.content;
-
+function extractLegacyContentText(content: unknown): string {
   if (typeof content === "string") return content;
 
   if (Array.isArray(content)) {
@@ -24,13 +31,81 @@ function extractAgentMessageText(message: AgentMessage): string {
   return "";
 }
 
+function toolCallFromStep(stepToolCall: NonNullable<AgentConversationTurnStep["toolCall"]>, index: number): ChatToolCall {
+  const mcp = stepToolCall.mcpToolCall;
+  const args = mcp?.args;
+  let status = "completed";
+  if (mcp?.result?.error) status = "error";
+
+  return {
+    callId: stepToolCall.toolCallId || args?.toolCallId || `tool-${index}`,
+    name: args?.toolName || args?.name || "tool",
+    status,
+  };
+}
+
+/**
+ * Converte o historico do SDK (`Agent.messages.list`) para bolhas do chat.
+ *
+ * O SDK persiste cada turno como um unico item `{ type, message: { agentConversationTurn } }`
+ * contendo a mensagem do usuario + steps (thinking / assistant / toolCall). O streaming
+ * ao vivo, por outro lado, chega como eventos separados — por isso expandimos o turn
+ * em mensagens user + assistant aqui.
+ */
 function agentMessagesToChatMessages(messages: AgentMessage[]): ChatMessage[] {
-  return messages.map((message) => ({
-    id: nextId("hist"),
-    role: message.role === "user" ? "user" : "assistant",
-    text: extractAgentMessageText(message),
-    status: "done",
-  }));
+  const result: ChatMessage[] = [];
+
+  for (const message of messages) {
+    const envelope = message.message as { agentConversationTurn?: AgentConversationTurn } | undefined;
+    const turn = envelope?.agentConversationTurn;
+
+    if (turn) {
+      const userText = turn.userMessage?.text?.trim() ?? "";
+      if (userText) {
+        result.push({
+          id: nextId("hist-user"),
+          role: "user",
+          text: userText,
+          status: "done",
+        });
+      }
+
+      let assistantText = "";
+      let thinking = "";
+      const toolCalls: ChatToolCall[] = [];
+
+      for (const [index, step] of (turn.steps ?? []).entries()) {
+        if (step.thinkingMessage?.text) thinking += step.thinkingMessage.text;
+        if (step.assistantMessage?.text) assistantText += step.assistantMessage.text;
+        if (step.toolCall) toolCalls.push(toolCallFromStep(step.toolCall, index));
+      }
+
+      if (assistantText || thinking || toolCalls.length > 0) {
+        result.push({
+          id: nextId("hist-assistant"),
+          role: "assistant",
+          text: assistantText,
+          thinking: thinking || undefined,
+          toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+          status: "done",
+        });
+      }
+      continue;
+    }
+
+    // Fallback para formatos com role/content (se o SDK mudar ou cloud diferir).
+    const legacyText = extractLegacyContentText(message.content);
+    if (!legacyText && !message.role && !message.type) continue;
+
+    result.push({
+      id: nextId("hist"),
+      role: message.role === "user" || message.type === "user" ? "user" : "assistant",
+      text: legacyText,
+      status: "done",
+    });
+  }
+
+  return result;
 }
 
 function applyStreamEvent(
@@ -71,6 +146,7 @@ export function useChat(conversationId: string | null, onAgentCreated?: (agentId
   const [agentId, setAgentId] = useState<string | null>(conversationId);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const agentIdRef = useRef<string | null>(conversationId);
@@ -89,6 +165,7 @@ export function useChat(conversationId: string | null, onAgentCreated?: (agentId
     agentIdRef.current = conversationId;
     setAgentId(conversationId);
     setMessages([]);
+    setHistoryError(null);
 
     if (!conversationId) return;
 
@@ -99,8 +176,11 @@ export function useChat(conversationId: string | null, onAgentCreated?: (agentId
       .then(({ messages }) => {
         if (!cancelled) setMessages(agentMessagesToChatMessages(messages));
       })
-      .catch(() => {
-        if (!cancelled) setMessages([]);
+      .catch((err) => {
+        if (!cancelled) {
+          setMessages([]);
+          setHistoryError(err instanceof Error ? err.message : String(err));
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingHistory(false);
@@ -202,5 +282,5 @@ export function useChat(conversationId: string | null, onAgentCreated?: (agentId
     }
   }, []);
 
-  return { agentId, messages, loadingHistory, sending, send, stop };
+  return { agentId, messages, loadingHistory, historyError, sending, send, stop };
 }
